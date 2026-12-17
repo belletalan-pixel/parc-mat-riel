@@ -772,11 +772,13 @@ function rendreAdmin() {
   ({ equipements: admEquipements, dotations: admDotations, acces: admAcces, config: admConfig })[st.adm]();
 }
 
-function dialogue(html, enregistrer) {
+function dialogue(html, enregistrer, libelle, danger) {
   const d = $('#dlg');
+  if (d.open) d.close();
+  libelle = libelle || 'Enregistrer';
   d.innerHTML = `<form id="fDlg">${html}<p class="dlg-err" id="dlgErr"></p>
     <div class="dlg-btns"><button type="button" class="btn-lien" id="dlgFermer">Annuler</button>
-    <button class="btn">Enregistrer</button></div></form>`;
+    <button class="btn"${danger ? ' style="background:var(--retard)"' : ''}>${libelle}</button></div></form>`;
   $('#dlgFermer').addEventListener('click', () => d.close());
   brancherDrive();
   $('#fDlg').addEventListener('submit', async ev => {
@@ -784,7 +786,7 @@ function dialogue(html, enregistrer) {
     const b = ev.target.querySelector('.btn');
     b.disabled = true; b.textContent = 'Enregistrement…'; $('#dlgErr').textContent = '';
     try { await enregistrer(new FormData(ev.target)); d.close(); }
-    catch (err) { $('#dlgErr').textContent = err.message; b.disabled = false; b.textContent = 'Enregistrer'; }
+    catch (err) { $('#dlgErr').textContent = err.message; b.disabled = false; b.textContent = libelle; }
   });
   d.showModal();
 }
@@ -841,7 +843,7 @@ function formEquipement(e) {
     <label>Catégorie <select name="categorie" required>${ADM.categories.map(c =>
       `<option${e && e.categorie === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     <label class="case" style="margin-top:14px"><input type="checkbox" name="actif"${!e || e.actif ? ' checked' : ''}>
-      Visible sur le site <span class="opt">(décocher pour retirer l’équipement)</span></label>
+      Visible sur le site <span class="opt">(décocher pour le masquer sans le supprimer)</span></label>
     <fieldset><legend>Certificat de contrôle <span class="opt">facultatif</span></legend>
       <div class="deux">
         <label>Dernier contrôle <input type="date" name="dernierControle" value="${v('dernierControle')}"></label>
@@ -851,13 +853,33 @@ function formEquipement(e) {
       <label>N° de certificat <input name="numCertificat" value="${v('numCertificat')}" autocomplete="off"></label>
       ${champLien(v('lienCertificat'), 'Lien vers le certificat')}
       ${caseControle(e, true)}
-    </fieldset>`,
+    </fieldset>
+    ${e ? '<p style="margin:16px 0 0"><button type="button" class="btn-lien" id="btnSupprEq">Supprimer cet équipement (HS, perdu…)</button></p>' : ''}`,
     async fd => {
       const data = Object.fromEntries(fd);
       data.actif = fd.has('actif');
       data.enControle = fd.has('enControle');
       await admEnvoyer({ op: 'equipement', mode: e ? 'modifier' : 'creer', data }, e ? 'Équipement mis à jour' : 'Équipement créé');
     });
+  $('#btnSupprEq')?.addEventListener('click', () => supprimerEquipement(e));
+}
+
+function supprimerEquipement(e) {
+  const motifs = ['Hors service', 'Perdu', 'Volé', 'Réformé / remplacé', 'Erreur de saisie'];
+  const nbResa = (DATA && DATA.reservations || []).filter(r => r.id === e.id).length;
+  dialogue(`<h2>Supprimer l’équipement</h2>
+    <p class="qui"><span class="tag">${esc(e.id)}</span> <strong>${esc(e.designation)}</strong><br>${esc(e.categorie)}</p>
+    ${e.statut === 'Pris' ? `<p class="dlg-err">Actuellement pris par ${esc(e.emprunteur)} : il doit d’abord être rendu.</p>` : ''}
+    <label>Motif <select name="motif" required><option value="">Choisir</option>
+      ${motifs.map(m => `<option>${m}</option>`).join('')}</select></label>
+    <label>Précision <span class="opt">facultatif, ex. date de la panne, chantier</span>
+      <textarea name="remarque" rows="2"></textarea></label>
+    <p class="info-ctl">L’équipement disparaîtra de l’outil${nbResa ? ` ; ses ${nbResa} réservation${nbResa > 1 ? 's' : ''} à venir seront annulées et les personnes prévenues par mail` : ''}.
+      Pensez à retirer son étiquette QR. La suppression reste tracée dans l’Historique avec le motif. Cette action est définitive.</p>`,
+    async fd => {
+      await admEnvoyer({ op: 'supprimerEquipement', data: { id: e.id, motif: fd.get('motif'), remarque: fd.get('remarque') } },
+        'Équipement supprimé');
+    }, 'Supprimer définitivement', true);
 }
 
 // --- Accès
@@ -1097,7 +1119,7 @@ function formDotation(d) {
     <label>Technicien attitré <select name="technicien" required><option value="">Choisir</option>${techs.map(t =>
       `<option${d && d.technicien === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
     <label class="case" style="margin-top:14px"><input type="checkbox" name="actif"${!d || d.actif ? ' checked' : ''}>
-      Actif <span class="opt">(décocher si l’équipement est réformé)</span></label>
+      Actif <span class="opt">(décocher pour le masquer sans le supprimer)</span></label>
     <fieldset><legend>Contrôle périodique</legend>
       <label>Organisme de contrôle <input name="organisme" list="dlOrg" value="${v('organisme')}" autocomplete="off"></label>
       <div class="deux">
@@ -1109,6 +1131,7 @@ function formDotation(d) {
       ${caseControle(d)}
     </fieldset>
     <label>Remarque <span class="opt">facultatif</span><textarea name="remarque" rows="2">${v('remarque')}</textarea></label>
+    ${d ? '<p style="margin:16px 0 0"><button type="button" class="btn-lien" id="btnSuppr">Supprimer cette dotation (HS, perdue…)</button></p>' : ''}
     <datalist id="dlCat">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
     <datalist id="dlOrg">${orgs.map(o => `<option value="${esc(o)}">`).join('')}</datalist>`,
     async fd => {
@@ -1116,7 +1139,24 @@ function formDotation(d) {
       data.actif = fd.has('actif');
       data.enControle = fd.has('enControle');
       await admEnvoyer({ op: 'dotation', mode: d ? 'modifier' : 'creer', data }, d ? 'Dotation mise à jour' : 'Dotation créée');
-    });
+    });  $('#btnSuppr')?.addEventListener('click', () => supprimerDotation(d));
+}
+
+function supprimerDotation(d) {
+  const motifs = ['Hors service', 'Perdu', 'Volé', 'Réformé / remplacé', 'Erreur de saisie'];
+  dialogue(`<h2>Supprimer la dotation</h2>
+    <p class="qui"><span class="tag">${esc(d.id)}</span> <strong>${esc(d.designation)}</strong><br>
+      ${esc(d.technicien)}${d.numSerie ? ' · n° série ' + esc(d.numSerie) : ''}</p>
+    <label>Motif <select name="motif" required><option value="">Choisir</option>
+      ${motifs.map(m => `<option>${m}</option>`).join('')}</select></label>
+    <label>Précision <span class="opt">facultatif, ex. date de la perte, chantier</span>
+      <textarea name="remarque" rows="2"></textarea></label>
+    <p class="info-ctl">La dotation disparaîtra de l’outil et ne fera plus l’objet de rappels.
+      La suppression reste tracée dans l’Historique avec le motif. Cette action est définitive.</p>`,
+    async fd => {
+      await admEnvoyer({ op: 'supprimerDotation', data: { id: d.id, motif: fd.get('motif'), remarque: fd.get('remarque') } },
+        'Dotation supprimée');
+    }, 'Supprimer définitivement', true);
 }
 
 // ---------- Sélecteur de fichiers Drive (formulaires admin) ----------
